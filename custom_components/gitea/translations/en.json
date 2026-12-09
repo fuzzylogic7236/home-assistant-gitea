@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to your Gitea server",
+        "description": "Enter your Gitea server details and the repositories you want to track. List repositories as `owner/repo` paths, separated by commas or new lines.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "protocol": "Protocol",
+          "token": "Access token",
+          "repositories": "Repositories"
+        },
+        "data_description": {
+          "host": "Hostname or IP address of your Gitea server (without protocol).",
+          "token": "A Gitea access token with read access to the repositories.",
+          "repositories": "For example: `myuser/awesome-repo, myorg/other-repo`"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate with Gitea",
+        "description": "The access token for {host} is no longer valid. Enter a new token.",
+        "data": {
+          "token": "Access token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the Gitea server.",
+      "invalid_auth": "Invalid authentication. Check your access token.",
+      "invalid_repositories": "Enter at least one repository as `owner/repo`.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This Gitea server is already configured.",
+      "reauth_successful": "Re-authentication was successful."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "repository": { "name": "Repository" },
+      "open_issues": { "name": "Open issues" },
+      "open_pull_requests": { "name": "Open pull requests" },
+      "stars": { "name": "Stars" },
+      "forks": { "name": "Forks" },
+      "watchers": { "name": "Watchers" },
+      "latest_release": { "name": "Latest release" },
+      "last_commit": { "name": "Last commit" },
+      "workflow_run": { "name": "Latest workflow run" },
+      "server_version": { "name": "Gitea version" }
+    }
+  },
+  "issues": {
+    "yaml_deprecated": {
+      "title": "Gitea YAML configuration is deprecated",
+      "description": "Your YAML configuration for the Gitea integration has been imported into the UI and is deprecated. Remove the `gitea` platform entry from your `configuration.yaml`, then restart Home Assistant."
+    }
+  }
+}
