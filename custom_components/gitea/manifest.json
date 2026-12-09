@@ -1,13 +1,13 @@
 {
   "domain": "gitea",
   "name": "Gitea",
-  "codeowners": ["@youdroid"],
+  "codeowners": ["@fuzzylogic7236"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/youdroid/home-assistant-gitea",
+  "documentation": "https://github.com/fuzzylogic7236/home-assistant-gitea",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/youdroid/home-assistant-gitea/issues",
+  "issue_tracker": "https://github.com/fuzzylogic7236/home-assistant-gitea/issues",
   "requirements": [],
   "version": "2.0.0"
 }

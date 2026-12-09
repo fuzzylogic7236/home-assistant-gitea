@@ -7,9 +7,14 @@ workflow run — plus a sensor reporting your Gitea server version.
 
 Works with any recent Gitea server, including Gitea 28.x.
 
+Maintained by [@fuzzylogic7236](https://github.com/fuzzylogic7236).
+Forked from [youdroid/home-assistant-gitea](https://github.com/youdroid/home-assistant-gitea).
+
 ## Installation
 
-1. Install via [HACS](https://hacs.xyz/) (custom repository) or copy
+1. Install via [HACS](https://hacs.xyz/) (add
+   `https://github.com/fuzzylogic7236/home-assistant-gitea` as a custom
+   repository) or copy
    [`custom_components/gitea`](custom_components/gitea) into your Home Assistant
    `custom_components/` folder.
 2. Restart Home Assistant.
@@ -19,8 +24,9 @@ Works with any recent Gitea server, including Gitea 28.x.
    - **Port** / **Protocol**: e.g. `3000` / `http` for a default local install.
    - **Access token**: a Gitea token with read access
      (**Settings → Applications → Generate New Token** in Gitea).
-   - **Repositories**: the repositories to track as `owner/repo` paths,
-     separated by commas or new lines.
+5. Pick the repositories to track from the list. The list is built from your
+   token and includes every repository you can access: owned, organization,
+   and collaborator repositories.
 
 Each repository gets its own device, grouping all of its sensors together.
 

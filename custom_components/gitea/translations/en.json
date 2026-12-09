@@ -3,18 +3,23 @@
     "step": {
       "user": {
         "title": "Connect to your Gitea server",
-        "description": "Enter your Gitea server details and the repositories you want to track. List repositories as `owner/repo` paths, separated by commas or new lines.",
+        "description": "Enter your Gitea server details. In the next step you can pick which repositories to track.",
         "data": {
           "host": "Host",
           "port": "Port",
           "protocol": "Protocol",
-          "token": "Access token",
-          "repositories": "Repositories"
+          "token": "Access token"
         },
         "data_description": {
           "host": "Hostname or IP address of your Gitea server (without protocol).",
-          "token": "A Gitea access token with read access to the repositories.",
-          "repositories": "For example: `myuser/awesome-repo, myorg/other-repo`"
+          "token": "A Gitea access token with read access to the repositories."
+        }
+      },
+      "repositories": {
+        "title": "Choose repositories",
+        "description": "Select the repositories on {host} you want to track. The list shows every repository your token can access (owned, organization, and collaborator repositories).",
+        "data": {
+          "repositories": "Repositories"
         }
       },
       "reauth_confirm": {
@@ -28,7 +33,8 @@
     "error": {
       "cannot_connect": "Failed to connect to the Gitea server.",
       "invalid_auth": "Invalid authentication. Check your access token.",
-      "invalid_repositories": "Enter at least one repository as `owner/repo`.",
+      "no_repositories": "Select at least one repository.",
+      "no_repositories_found": "The token can access no repositories on this server.",
       "unknown": "Unexpected error."
     },
     "abort": {
