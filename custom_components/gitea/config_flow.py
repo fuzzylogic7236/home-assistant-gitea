@@ -6,8 +6,14 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_PROTOCOL, CONF_TOKEN
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -50,6 +56,12 @@ class GiteaConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Gitea."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> GiteaOptionsFlow:
+        """Return the options flow handler."""
+        return GiteaOptionsFlow(config_entry)
 
     def __init__(self) -> None:
         """Initialize the flow."""
@@ -227,6 +239,86 @@ class GiteaConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Required(CONF_TOKEN): selector.TextSelector(
                         selector.TextSelectorConfig(
                             type=selector.TextSelectorType.PASSWORD
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+            description_placeholders={"host": str(entry.data[CONF_HOST])},
+        )
+
+
+class GiteaOptionsFlow(OptionsFlow):
+    """Let users change the tracked repositories without re-adding the entry."""
+
+    def __init__(self, config_entry: ConfigEntry) -> None:
+        """Initialize the options flow."""
+        self._config_entry = config_entry
+        self._repo_options: list[dict[str, str]] = []
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Re-fetch accessible repositories and show the picker."""
+        errors: dict[str, str] = {}
+        entry = self._config_entry
+
+        client = GiteaClient(
+            async_get_clientsession(self.hass),
+            entry.data[CONF_PROTOCOL],
+            entry.data[CONF_HOST],
+            entry.data[CONF_PORT],
+            entry.data[CONF_TOKEN],
+        )
+
+        if user_input is not None:
+            repositories = list(user_input.get(CONF_REPOSITORIES) or [])
+            if not repositories:
+                errors[CONF_REPOSITORIES] = "no_repositories"
+            else:
+                # Update entry data and reload so entities for removed repos
+                # are unloaded and new repos get their sensors.
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_REPOSITORIES: repositories}
+                )
+                await self.hass.config_entries.async_reload(entry.entry_id)
+                return self.async_create_entry(data={})
+
+        try:
+            repos = await client.get_user_repos()
+        except GiteaAuthError:
+            return self.async_abort(reason="invalid_auth")
+        except GiteaConnectionError:
+            return self.async_abort(reason="cannot_connect")
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("Unexpected error fetching Gitea repos: %s", err)
+            return self.async_abort(reason="unknown")
+
+        if not repos:
+            return self.async_abort(reason="no_repositories_found")
+
+        self._repo_options = [
+            {
+                "value": repo["full_name"],
+                "label": repo["full_name"]
+                + (f" - {repo['description']}" if repo.get("description") else ""),
+            }
+            for repo in sorted(repos, key=lambda r: r["full_name"].lower())
+        ]
+
+        current: list[str] = entry.data.get(CONF_REPOSITORIES, [])
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_REPOSITORIES, default=current
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=self._repo_options,
+                            multiple=True,
+                            mode=selector.SelectSelectorMode.LIST,
+                            sort=True,
                         )
                     )
                 }

@@ -30,6 +30,14 @@ Forked from [youdroid/home-assistant-gitea](https://github.com/youdroid/home-ass
 
 Each repository gets its own device, grouping all of its sensors together.
 
+### Reconfiguring tracked repositories
+
+You can change which repositories are tracked at any time without deleting the
+integration: go to **Settings → Devices & Services → Gitea → Configure**, pick
+the new set of repositories, and save. The integration reloads automatically —
+sensors for removed repositories are deleted and newly added repositories get
+their own device and sensors.
+
 ### Migrating from YAML
 
 The old `sensor: - platform: gitea` YAML configuration is deprecated. On
