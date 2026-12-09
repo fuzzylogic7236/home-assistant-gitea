@@ -1,46 +1,36 @@
-"""Platform for sensor integration."""
-import logging
-import json
-import requests
+"""Sensors for the Gitea integration."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
 import voluptuous as vol
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.entity import Entity
-from homeassistant.components.switch import PLATFORM_SCHEMA
-from homeassistant.const import (
-    CONF_TOKEN,
-    CONF_PORT,
-    CONF_HOST,
-    CONF_PATH,
-    CONF_NAME,
-    CONF_PROTOCOL,
+
+from homeassistant.components.sensor import (
+    PLATFORM_SCHEMA,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
 )
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.const import CONF_HOST, CONF_PORT, CONF_PROTOCOL, CONF_TOKEN
+from homeassistant.core import HomeAssistant
+import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-_LOGGER = logging.getLogger(__name__)
+from .const import CONF_NAME, CONF_PATH, CONF_REPOS, DOMAIN
+from .coordinator import GiteaDataUpdateCoordinator
 
-DEFAULT_NAME = "gitea"
-CONF_REPOS = "repositories"
-ATTR_REPO_NAME = "Repository"
-ATTR_REPO_ID = "ID"
-ATTR_DESCRIPTION = "Description"
-ATTR_OPEN_ISSUES = "Open issues"
-ATTR_DEFAULT_BR = "Branch"
-ATTR_OWNER = "Owner"
-ATTR_SIZE = "Size"
-ATTR_PRIVATE_REPO = "isPrivate"
-ATTR_FORK = "Forks"
-ATTR_MIRROR = "isMirror"
-ATTR_REPO_URL = "Repository Url"
-ATTR_STARS = "Stars"
-ATTR_WATCH = "Watchers"
-ATTR_UPDATED_AT = "Updated at"
-ATTR_LAST_ISSUE_LINK = "Last Issue Link"
-ATTR_LAST_ISSUE_STATE = "Last Issue Status"
-ATTR_LAST_ISSUE_TITLE = "Last Issue Title"
-ATTR_ALL_ISSUES = "All Issues"
-
-
-URL_ISSUE = "/issues?state=all"
-
+# ---------------------------------------------------------------------------
+# Legacy YAML support: the platform schema is still accepted so existing
+# configurations keep loading, but the YAML is imported into a config entry
+# and a deprecation repair issue is raised. No entities are created from YAML.
+# ---------------------------------------------------------------------------
 
 REPO_SCHEMA = vol.Schema(
     {vol.Required(CONF_PATH): cv.string, vol.Optional(CONF_NAME): cv.string}
@@ -57,168 +47,283 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
 )
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None):
-    """Setup Platform."""
-    for repo in config[CONF_REPOS]:
-        add_entities(
-            [
-                GiteaSensor(
-                    config.get(CONF_TOKEN),
-                    config.get(CONF_PROTOCOL),
-                    config.get(CONF_HOST),
-                    config.get(CONF_PORT),
-                    repo,
-                )
-            ]
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
+    """Import legacy YAML configuration into a config entry."""
+    async_create_issue(
+        hass,
+        DOMAIN,
+        "yaml_deprecated",
+        is_fixable=False,
+        severity=IssueSeverity.WARNING,
+        translation_key="yaml_deprecated",
+    )
+    hass.async_create_task(
+        hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=config
         )
+    )
 
 
-class GiteaSensor(Entity):
-    """Representation of a Sensor."""
+# ---------------------------------------------------------------------------
+# Config entry based sensors
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class GiteaSensorEntityDescription(SensorEntityDescription):
+    """Describes a Gitea sensor."""
+
+    value_fn: Callable[[dict[str, Any]], Any]
+    attributes_fn: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    available_fn: Callable[[dict[str, Any]], bool] = lambda data: True
+
+
+def _repo_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    info = data["info"]
+    return {
+        "description": info.get("description"),
+        "owner": (info.get("owner") or {}).get("login"),
+        "default_branch": info.get("default_branch"),
+        "repository_url": info.get("html_url"),
+        "private": info.get("private"),
+        "mirror": info.get("mirror"),
+        "size_kb": info.get("size"),
+        "updated_at": info.get("updated_at"),
+    }
+
+
+def _release_value(data: dict[str, Any]) -> str | None:
+    release = data.get("latest_release")
+    return release.get("tag_name") if release else None
+
+
+def _release_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    release = data.get("latest_release") or {}
+    return {
+        "name": release.get("name"),
+        "published_at": release.get("published_at"),
+        "author": (release.get("author") or {}).get("login"),
+        "url": release.get("html_url"),
+        "prerelease": release.get("prerelease"),
+        "draft": release.get("draft"),
+    }
+
+
+def _commit_value(data: dict[str, Any]) -> str | None:
+    commit = data.get("last_commit")
+    return (commit.get("sha") or "")[:7] or None if commit else None
+
+
+def _commit_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    commit = data.get("last_commit") or {}
+    meta = commit.get("commit") or {}
+    author = meta.get("author") or {}
+    return {
+        "sha": commit.get("sha"),
+        "message": (meta.get("message") or "").splitlines()[0]
+        if meta.get("message")
+        else None,
+        "author": author.get("name"),
+        "date": author.get("date"),
+        "url": commit.get("html_url"),
+    }
+
+
+def _workflow_run_value(data: dict[str, Any]) -> str | None:
+    run = data.get("workflow_run")
+    if not run:
+        return None
+    # When the run is finished, the conclusion (success/failure/...) is the
+    # interesting state; while running, show the live status instead.
+    if run.get("status") in (None, "completed", "success", "failure"):
+        return run.get("conclusion") or run.get("status")
+    return run.get("status")
+
+
+def _workflow_run_attributes(data: dict[str, Any]) -> dict[str, Any]:
+    run = data.get("workflow_run") or {}
+    return {
+        "run_number": run.get("run_number"),
+        "title": run.get("display_title"),
+        "event": run.get("event"),
+        "branch": run.get("head_branch"),
+        "status": run.get("status"),
+        "conclusion": run.get("conclusion"),
+        "url": run.get("html_url"),
+        "updated_at": run.get("updated_at"),
+    }
+
+
+REPO_SENSORS: tuple[GiteaSensorEntityDescription, ...] = (
+    GiteaSensorEntityDescription(
+        key="repository",
+        translation_key="repository",
+        icon="mdi:source-repository",
+        value_fn=lambda data: data["info"].get("default_branch"),
+        attributes_fn=_repo_attributes,
+    ),
+    GiteaSensorEntityDescription(
+        key="open_issues",
+        translation_key="open_issues",
+        icon="mdi:alert-circle-outline",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data["info"].get("open_issues_count"),
+    ),
+    GiteaSensorEntityDescription(
+        key="open_pull_requests",
+        translation_key="open_pull_requests",
+        icon="mdi:source-pull",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data.get("open_prs"),
+    ),
+    GiteaSensorEntityDescription(
+        key="stars",
+        translation_key="stars",
+        icon="mdi:star",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data["info"].get("stars_count"),
+    ),
+    GiteaSensorEntityDescription(
+        key="forks",
+        translation_key="forks",
+        icon="mdi:source-fork",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data["info"].get("forks_count"),
+    ),
+    GiteaSensorEntityDescription(
+        key="watchers",
+        translation_key="watchers",
+        icon="mdi:eye",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: data["info"].get("watchers_count"),
+    ),
+    GiteaSensorEntityDescription(
+        key="latest_release",
+        translation_key="latest_release",
+        icon="mdi:tag",
+        value_fn=_release_value,
+        attributes_fn=_release_attributes,
+    ),
+    GiteaSensorEntityDescription(
+        key="last_commit",
+        translation_key="last_commit",
+        icon="mdi:source-commit",
+        value_fn=_commit_value,
+        attributes_fn=_commit_attributes,
+    ),
+    GiteaSensorEntityDescription(
+        key="workflow_run",
+        translation_key="workflow_run",
+        icon="mdi:run-fast",
+        value_fn=_workflow_run_value,
+        attributes_fn=_workflow_run_attributes,
+        available_fn=lambda data: data.get("workflow_run") is not None,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up Gitea sensors from a config entry."""
+    coordinator: GiteaDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+
+    entities: list[SensorEntity] = [GiteaVersionSensor(coordinator, entry)]
+    for repo_path in coordinator.data["repos"]:
+        entities.extend(
+            GiteaRepoSensor(coordinator, entry, repo_path, description)
+            for description in REPO_SENSORS
+        )
+    async_add_entities(entities)
+
+
+class GiteaRepoSensor(CoordinatorEntity[GiteaDataUpdateCoordinator], SensorEntity):
+    """A sensor exposing one piece of data about a Gitea repository."""
+
+    entity_description: GiteaSensorEntityDescription
+    _attr_has_entity_name = True
 
     def __init__(
         self,
-        token=None,
-        proto=None,
-        api_url=None,
-        api_port=None,
-        repo=None,
-        id=None,
-        description=None,
-        open_issues_count=None,
-        default_branch=None,
-        size=None,
-        owner_name=None,
-        private=None,
-        stars=None,
-        fork=None,
-        mirror=None,
-        url=None,
-        updated_at=None,
-        issue_title=None,
-        issue_link=None,
-        issue_state=None,
-        all_issues=None,
-    ):
-        self._state = None
-        self.token = token
-        self.proto = proto
-        self.api_url = api_url
-        self.api_port = api_port
-        self.repo = repo[CONF_PATH]
-        self.id_repo = id
-        self.description = description
-        self.open_issues_count = open_issues_count
-        self.default_branch = default_branch
-        self.size = size
-        self.owner_name = owner_name
-        self.private = private
-        self.mirror = mirror
-        self.fork = fork
-        self.stars = stars
-        self.url = url
-        self.watcher = None
-        self.updated_at = updated_at
-        self.issue_title = issue_title
-        self.issue_link = issue_link
-        self.issue_state = issue_state
-        self.all_issues = all_issues
-
-    @property
-    def name(self):
-        """Return the name of the sensor."""
-        return DEFAULT_NAME + "_" + self.repo.split("/")[1]
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        return self._state
-
-    @property
-    def icon(self):
-        """Return the icon to use in the frontend."""
-        return "mdi:tea"
-
-    @property
-    def extra_state_attributes(self):
-        """Return the state attributes."""
-        attrs = {
-            ATTR_REPO_ID: self.id_repo,
-            ATTR_REPO_NAME: self.repo,
-            ATTR_OWNER: self.owner_name,
-            ATTR_PRIVATE_REPO: self.private,
-            ATTR_FORK: self.fork,
-            ATTR_MIRROR: self.mirror,
-            ATTR_STARS: self.stars,
-            ATTR_DESCRIPTION: self.description,
-            ATTR_OPEN_ISSUES: self.open_issues_count,
-            ATTR_DEFAULT_BR: self.default_branch,
-            ATTR_REPO_URL: self.url,
-            ATTR_SIZE: self.size,
-            ATTR_WATCH: self.watcher,
-            ATTR_UPDATED_AT: self.updated_at,
-            ATTR_LAST_ISSUE_LINK: self.issue_link,
-            ATTR_LAST_ISSUE_STATE: self.issue_state,
-            ATTR_LAST_ISSUE_TITLE: self.issue_title,
-            ATTR_ALL_ISSUES: self.all_issues,
-        }
-        return attrs
-
-    def update(self):
-        """Update all sensor attributes."""
-        infos = self.api_call(self.generate_url())
-        self.id_repo = infos["id"]
-        self.description = infos["description"]
-        self.open_issues_count = infos["description"]
-        self.open_issues_count = infos["open_issues_count"]
-        self.default_branch = infos["default_branch"]
-        self.size = str(infos["size"]) + " Mo"
-        self.owner_name = infos["owner"]["login"]
-        self.private = infos["private"]
-        self.mirror = infos["mirror"]
-        self.stars = infos["stars_count"]
-        self.fork = infos["forks_count"]
-        self.url = infos["html_url"]
-        self._state = infos["default_branch"]
-        self.watcher = infos["watchers_count"]
-        self.updated_at = infos["updated_at"]
-
-        if infos["open_issues_count"] != 0:
-            issues_tab = []
-            issues = self.api_call(self.generate_url(URL_ISSUE))
-            self.issue_link = issues[0]["html_url"]
-            self.issue_state = issues[0]["state"]
-            self.issue_title = issues[0]["title"]
-
-            for iss in issues:
-                card_items = {}
-                card_items["id"] = iss["id"]
-                card_items["state"] = iss["state"]
-                card_items["title"] = iss["title"]
-                card_items["url"] = iss["html_url"]
-                issues_tab.append(card_items)
-
-            self.all_issues = json.dumps(issues_tab)
-
-    def generate_url(self, path=""):
-        """Return api url."""
-        return "{0}://{1}:{2}/api/v1/repos/{3}/{4}{5}".format(
-            self.proto,
-            self.api_url,
-            self.api_port,
-            self.repo.split("/")[0],
-            self.repo.split("/")[1],
-            path,
+        coordinator: GiteaDataUpdateCoordinator,
+        entry: ConfigEntry,
+        repo_path: str,
+        description: GiteaSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._repo_path = repo_path
+        self._attr_unique_id = f"{entry.entry_id}_{repo_path}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{entry.entry_id}_{repo_path}")},
+            name=repo_path,
+            manufacturer="Gitea",
+            configuration_url=(
+                coordinator.data["repos"][repo_path]["info"].get("html_url")
+                if coordinator.data
+                else None
+            ),
+            via_device=(DOMAIN, entry.entry_id),
         )
 
-    def get_header(self):
-        """Return headers for api request."""
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer {0}".format(self.token),
-        }
-        return headers
+    @property
+    def _repo_data(self) -> dict[str, Any]:
+        return self.coordinator.data["repos"][self._repo_path]
 
-    def api_call(self, url):
-        """Return result of api request."""
-        return requests.request(method="GET", url=url, headers=self.get_header()).json()
+    @property
+    def native_value(self) -> Any:
+        """Return the sensor value."""
+        return self.entity_description.value_fn(self._repo_data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return additional attributes."""
+        if self.entity_description.attributes_fn is None:
+            return None
+        return self.entity_description.attributes_fn(self._repo_data)
+
+    @property
+    def available(self) -> bool:
+        """Return whether the sensor is available."""
+        return super().available and self.entity_description.available_fn(
+            self._repo_data
+        )
+
+
+class GiteaVersionSensor(CoordinatorEntity[GiteaDataUpdateCoordinator], SensorEntity):
+    """Sensor exposing the Gitea server version."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "server_version"
+    _attr_icon = "mdi:tea"
+
+    def __init__(
+        self, coordinator: GiteaDataUpdateCoordinator, entry: ConfigEntry
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_version"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=f"Gitea ({entry.data[CONF_HOST]})",
+            manufacturer="Gitea",
+            configuration_url=coordinator.client.base_url,
+        )
+
+    @property
+    def native_value(self) -> str:
+        """Return the server version."""
+        return self.coordinator.data["version"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return additional attributes."""
+        return {"server_url": self.coordinator.client.base_url}
