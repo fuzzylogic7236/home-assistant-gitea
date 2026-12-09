@@ -7,9 +7,14 @@ workflow run — plus a sensor reporting your Gitea server version.
 
 Works with any recent Gitea server, including Gitea 28.x.
 
+Maintained by [@fuzzylogic7236](https://github.com/fuzzylogic7236).
+Forked from [youdroid/home-assistant-gitea](https://github.com/youdroid/home-assistant-gitea).
+
 ## Installation
 
-1. Install via [HACS](https://hacs.xyz/) (custom repository) or copy
+1. Install via [HACS](https://hacs.xyz/) (add
+   `https://github.com/fuzzylogic7236/home-assistant-gitea` as a custom
+   repository) or copy
    [`custom_components/gitea`](custom_components/gitea) into your Home Assistant
    `custom_components/` folder.
 2. Restart Home Assistant.
