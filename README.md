@@ -24,8 +24,9 @@ Forked from [youdroid/home-assistant-gitea](https://github.com/youdroid/home-ass
    - **Port** / **Protocol**: e.g. `3000` / `http` for a default local install.
    - **Access token**: a Gitea token with read access
      (**Settings → Applications → Generate New Token** in Gitea).
-   - **Repositories**: the repositories to track as `owner/repo` paths,
-     separated by commas or new lines.
+5. Pick the repositories to track from the list. The list is built from your
+   token and includes every repository you can access: owned, organization,
+   and collaborator repositories.
 
 Each repository gets its own device, grouping all of its sensors together.
 

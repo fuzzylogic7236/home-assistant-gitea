@@ -82,6 +82,22 @@ class GiteaClient:
         data, _ = await self._get("/version")
         return data.get("version", "unknown")
 
+    async def get_user_repos(self) -> list[dict[str, Any]]:
+        """Return every repository the token can access (owned, org, collab)."""
+        repos: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            data, _ = await self._get(
+                "/user/repos", params={"limit": 50, "page": page}
+            )
+            if not isinstance(data, list) or not data:
+                break
+            repos.extend(data)
+            if len(data) < 50:
+                break
+            page += 1
+        return repos
+
     async def get_repo(self, owner: str, repo: str) -> dict[str, Any]:
         """Return repository information."""
         data, _ = await self._get(f"/repos/{owner}/{repo}")
