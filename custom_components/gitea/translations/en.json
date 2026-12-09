@@ -42,6 +42,26 @@
       "reauth_successful": "Re-authentication was successful."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tracked repositories",
+        "description": "Select the repositories on {host} you want to track. The list shows every repository your token can access (owned, organization, and collaborator repositories). Saving reloads the integration: sensors for removed repositories are deleted and new repositories get their own sensors.",
+        "data": {
+          "repositories": "Repositories"
+        }
+      }
+    },
+    "error": {
+      "no_repositories": "Select at least one repository."
+    },
+    "abort": {
+      "cannot_connect": "Failed to connect to the Gitea server.",
+      "invalid_auth": "Invalid authentication. Check your access token.",
+      "no_repositories_found": "The token can access no repositories on this server.",
+      "unknown": "Unexpected error."
+    }
+  },
   "entity": {
     "sensor": {
       "repository": { "name": "Repository" },
